@@ -1,28 +1,18 @@
 name: publish
 
-# Triggered by pushing a v* tag (e.g. v1.1.1), or manually via the Actions
-# UI / GitHub API by dispatching with a tag name.
+# Triggered by pushing a v* tag (e.g. v0.1.0), or manually via the Actions
+# UI / GitHub API by dispatching with a ref.
 #
-# Auth path: npm Trusted Publishing via GitHub Actions OIDC.
-# Registered at https://www.npmjs.com/package/kxco-pq-scan/access
+# Auth: npm Trusted Publishing via GitHub Actions OIDC, registered at
+#   https://www.npmjs.com/package/kxco-pq-scan/access
 # binding org=KnightsbridgeAIQ, repo=kxco-pq-scan, workflow=publish.yml.
+# No NPM_TOKEN secret. Provenance is minted by the OIDC publish.
 #
-# Both of those named kxco-post-quantum until 13 Sep 2026, copied wholesale
-# from that repo's workflow. A binding registered from this comment would
-# have pointed at the wrong package and the wrong repository.
-# No NPM_TOKEN secret. No NPM_OTP. Nothing rotates, nothing leaks.
-# Provenance is minted automatically by the OIDC publish.
+# From the next release, each release also gets a GitHub Release carrying the CycloneDX
+# SBOM and the npm provenance bundle, as the rest of the kxco-pq family does.
+# Before this, the workflow published to npm only and made no GitHub Release.
 #
-# The repositories moved from JackKXCO to KnightsbridgeAIQ. Until the npm
-# Trusted Publishing binding is repointed at the new org, this workflow cannot
-# authenticate, and publishing by hand from a workstation produces a release
-# with NO provenance attestation. Verify with:
-#
-#   npm view kxco-post-quantum --json | grep -A5 attestations
-#
-# A release with no attestations block was not published through this path.
-#
-# All third-party actions are pinned by 40-char commit SHA.
+# All third-party actions pinned by 40-char commit SHA.
 
 on:
   push:
@@ -31,25 +21,30 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Tag or ref to publish (e.g. v1.1.1)'
+        description: 'Tag or ref to publish (e.g. v0.1.0)'
         required: true
         type: string
 
+# Read-only by default. The one job that needs to write raises exactly what
+# it needs, so a compromised action in any other step cannot reach further
+# than reading the checkout.
 permissions:
-  # contents: write is needed to attach the SBOM to the GitHub Release. An
-  # Actions artifact is not a published SBOM: it expires on the retention
-  # window and needs an authenticated GitHub session to fetch, so a third party
-  # assessing supply chain posture cannot read it. A release asset is a
-  # permanent unauthenticated URL, which is the thing being claimed.
   contents: read
-  id-token: write   # required for both Trusted Publishing AND --provenance OIDC
 
 jobs:
   publish:
+    permissions:
+      # contents: write is needed to attach the SBOM to the GitHub Release. An
+      # Actions artifact is not a published SBOM: it expires on the retention
+      # window and needs an authenticated GitHub session to fetch, so a third party
+      # assessing supply chain posture cannot read it. A release asset is a
+      # permanent unauthenticated URL, which is the thing being claimed.
+      contents: write
+      id-token: write   # required for npm provenance (and Trusted Publishing)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout tagged commit
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
@@ -72,12 +67,6 @@ jobs:
       - name: Run tests
         run: npm test
 
-      # npm prefers Trusted Publishing when a publisher is configured and falls
-      # back to NODE_AUTH_TOKEN otherwise. Both are wired because Trusted
-      # Publishing cannot carry a package's FIRST release: the publisher is
-      # configured on the package's own settings page, which does not exist
-      # until the package does. Once 1.0.0 is out, add the binding and delete
-      # the secret.
       # No NODE_AUTH_TOKEN. This step used to carry a long-lived NPM_TOKEN as a
       # bootstrap fallback, described in a comment as safe to leave because the
       # npm CLI ignores it when OIDC succeeds. It is not safe to leave: a token
@@ -86,5 +75,65 @@ jobs:
       # any run that failed OIDC would silently fall back to it. Two packages in
       # this family were published under the user account rather than through
       # Actions for that reason. Trusted Publishing is now the only path in.
-      - name: Publish (Trusted Publishing where configured, token otherwise)
+      - name: Publish (provenance via OIDC; uses Trusted Publishing once configured)
         run: npm publish --provenance --access public
+
+      # The SBOM runs AFTER the publish and cannot fail the job. The package is
+      # already on the registry by this point, so failing here would misreport a
+      # completed release. npm generates it from the tree that was actually
+      # installed for this build rather than a re-resolved one.
+      - name: Generate CycloneDX SBOM
+        continue-on-error: true
+        run: |
+          npm sbom --sbom-format cyclonedx --sbom-type library > sbom.cyclonedx.json
+          node -e "const s=require('./sbom.cyclonedx.json');console.log('components:',s.components.length)"
+
+      # Publish it at a stable, unauthenticated URL:
+      #   https://github.com/<org>/<repo>/releases/download/<tag>/sbom.cyclonedx.json
+      #
+      # gh is preinstalled on the runner, so this adds no third-party action to
+      # pin. --clobber makes a re-dispatch of the same tag idempotent.
+      - name: Publish the SBOM on the GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.ref || github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "$TAG" --generate-notes
+          gh release upload "$TAG" sbom.cyclonedx.json --clobber
+
+      # The npm provenance for this exact tarball, attached to the release as
+      # <pkg>-<ver>.sigstore.json (the Sigstore bundle) and <pkg>-<ver>.intoto.jsonl
+      # (its DSSE envelope), which is what OpenSSF Scorecard's Signed-Releases check
+      # reads. Nothing is re-signed: these are the attestations npm recorded when
+      # this run published. The subject and sha512 are checked against the registry
+      # before upload, so a mismatched file is refused rather than attached.
+      - name: Attach the npm provenance to the GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PKG="$(node -p "require('./package.json').name")"
+          VER="$(node -p "require('./package.json').version")"
+          for i in $(seq 1 30); do
+            curl -fsS "https://registry.npmjs.org/-/npm/v1/attestations/${PKG}@${VER}" -o attestations.json && break
+            sleep 10
+          done
+          curl -fsS "https://registry.npmjs.org/${PKG}/${VER}" -o version.json
+          node -e '
+            const fs = require("fs");
+            const [pkg, ver] = process.argv.slice(1);
+            const att = JSON.parse(fs.readFileSync("attestations.json", "utf8")).attestations
+              .find((a) => a.predicateType === "https://slsa.dev/provenance/v1");
+            if (!att) throw new Error("no SLSA provenance on npm for " + pkg + "@" + ver);
+            const stmt = JSON.parse(Buffer.from(att.bundle.dsseEnvelope.payload, "base64").toString());
+            const integrity = JSON.parse(fs.readFileSync("version.json", "utf8")).dist.integrity;
+            const sha512 = Buffer.from(integrity.split("-")[1], "base64").toString("hex");
+            const s = stmt.subject[0];
+            if (s.name !== "pkg:npm/" + pkg + "@" + ver || s.digest.sha512 !== sha512)
+              throw new Error("provenance subject does not match the published tarball");
+            fs.writeFileSync(pkg + "-" + ver + ".sigstore.json", JSON.stringify(att.bundle, null, 1));
+            fs.writeFileSync(pkg + "-" + ver + ".intoto.jsonl", JSON.stringify(att.bundle.dsseEnvelope) + "\n");
+          ' "$PKG" "$VER"
+          gh release upload "v${VER}" "${PKG}-${VER}.sigstore.json" "${PKG}-${VER}.intoto.jsonl" --clobber
