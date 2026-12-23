@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1 (2026-12-23)
+
+Dependencies. No change to the API or its behaviour.
+
+- **`fast-check` 4.11.1 to 5.0.1 (development only).** In 5.0, `fc.assert` returns a promise and the default export is gone. `test/property.test.js` now imports the namespace and awaits every assertion; without that, a property that failed would have passed unnoticed. The harness self-test, which requires a false property to fail, now awaits the rejection.
+- **Release assets.** The publish workflow creates the GitHub Release with the SBOM and provenance attached (merged since 1.4.0, first used by this release).
+- **CI.** `github/codeql-action/upload-sarif` moves to its current pinned commit.
+
 ## 1.4.0 (2026-10-29)
 
 **Findings carry the NIST IR 8547 dates.** NIST IR 8547 (final, October 2026) says NIST will deprecate all quantum-vulnerable cryptography after 2030 and disallow it after 2035.
