@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import Ajv from 'ajv'
 import addFormats from 'ajv-formats'
 
@@ -125,12 +125,12 @@ function withEpoch(epoch, fn) {
   }
 }
 
-test('the harness fails a property that is false', () => {
-  assert.throws(() => fc.assert(fc.property(fc.integer(), (n) => n + 1 === n), { numRuns: 10 }))
+test('the harness fails a property that is false', async () => {
+  await assert.rejects(fc.assert(fc.property(fc.integer(), (n) => n + 1 === n), { numRuns: 10 }))
 })
 
-test('classification is stable: the catalogue decides it, wherever a package sits and however the lock file is ordered', () => {
-  fc.assert(fc.property(tree, fc.nat(), (pkgs, seed) => {
+test('classification is stable: the catalogue decides it, wherever a package sits and however the lock file is ordered', async () => {
+  await fc.assert(fc.property(tree, fc.nat(), (pkgs, seed) => {
     const { lock } = lockOf(pkgs)
     const first = scanLock(lock)
     assert.deepEqual(scan(DIR), first, 'the same lock file scanned twice')
@@ -144,8 +144,8 @@ test('classification is stable: the catalogue decides it, wherever a package sit
   }), TWO_WRITES)
 })
 
-test('a known quantum-vulnerable package is always found, and attributed to the package that pulled it in', () => {
-  fc.assert(fc.property(fillers, fc.constantFrom(...BROKEN_ONLY), version, fc.option(fc.nat(), { nil: null }), fc.boolean(),
+test('a known quantum-vulnerable package is always found, and attributed to the package that pulled it in', async () => {
+  await fc.assert(fc.property(fillers, fc.constantFrom(...BROKEN_ONLY), version, fc.option(fc.nat(), { nil: null }), fc.boolean(),
     (pkgs, vulnerable, v, pick, nested) => {
       const { lock, paths } = lockOf(pkgs)
       const parent = pick === null || pkgs.length === 0 ? null : pick % pkgs.length
@@ -169,8 +169,8 @@ test('a known quantum-vulnerable package is always found, and attributed to the 
     }), RUNS)
 })
 
-test('Grover-only algorithms are never findings: symmetric and hash packages are named and kept out of the count', () => {
-  fc.assert(fc.property(tree, (pkgs) => {
+test('Grover-only algorithms are never findings: symmetric and hash packages are named and kept out of the count', async () => {
+  await fc.assert(fc.property(tree, (pkgs) => {
     const r = scanLock(lockOf(pkgs).lock)
     const installed = pkgs.map((p) => p.name)
     const catalogued = (cls) => installed.filter((n) => classify(n)?.classes.includes(cls)).sort()
@@ -187,8 +187,8 @@ test('Grover-only algorithms are never findings: symmetric and hash packages are
   }), RUNS)
 })
 
-test('a classical package reached only through post-quantum packages is review; one consumer that is not post-quantum makes it broken', () => {
-  fc.assert(fc.property(
+test('a classical package reached only through post-quantum packages is review; one consumer that is not post-quantum makes it broken', async () => {
+  await fc.assert(fc.property(
     fc.constantFrom(...BROKEN_ONLY), fc.uniqueArray(fc.constantFrom(...PQ), { minLength: 1, maxLength: 4 }), fc.option(filler, { nil: null }),
     (vulnerable, pqs, consumer) => {
       const packages = { '': { name: 'app', dependencies: {} }, [`node_modules/${vulnerable}`]: { version: '1.0.0' } }
@@ -202,8 +202,8 @@ test('a classical package reached only through post-quantum packages is review; 
     }), RUNS)
 })
 
-test('CBOM: valid CycloneDX 1.6 JSON, and byte-identical across runs with SOURCE_DATE_EPOCH set', () => {
-  fc.assert(fc.property(tree, fc.integer({ min: 0, max: 4102444800 }), (pkgs, epoch) => {
+test('CBOM: valid CycloneDX 1.6 JSON, and byte-identical across runs with SOURCE_DATE_EPOCH set', async () => {
+  await fc.assert(fc.property(tree, fc.integer({ min: 0, max: 4102444800 }), (pkgs, epoch) => {
     const { lock } = lockOf(pkgs)
     const [a, b] = withEpoch(epoch, () => [
       JSON.stringify(toCbom(scanLock(lock)), null, 2),
@@ -217,8 +217,8 @@ test('CBOM: valid CycloneDX 1.6 JSON, and byte-identical across runs with SOURCE
   }), RUNS)
 })
 
-test('CBOM: the serial number moves with a catalogued package version and with nothing uncatalogued', () => {
-  fc.assert(fc.property(tree, fc.nat(), version, (pkgs, pick, v) => {
+test('CBOM: the serial number moves with a catalogued package version and with nothing uncatalogued', async () => {
+  await fc.assert(fc.property(tree, fc.nat(), version, (pkgs, pick, v) => {
     const i = pick % pkgs.length
     fc.pre(pkgs[i].version !== v)
     const serial = (list) => toCbom(scanLock(lockOf(list).lock)).serialNumber
