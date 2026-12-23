@@ -47,7 +47,8 @@
   ],
   "scripts": {
     "test": "node --test test/scan.test.js test/cbom.test.js test/cbom.schema.test.js test/property.test.js",
-    "evidence": "node scripts/build-evidence.mjs"
+    "evidence": "node scripts/build-evidence.mjs",
+    "lint": "eslint ."
   },
   "engines": {
     "node": ">=22.12"
@@ -64,8 +65,11 @@
     "provenance": true
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "fast-check": "5.0.1"
+    "eslint": "^10.17.0",
+    "fast-check": "5.0.1",
+    "globals": "^17.15.1"
   }
 }
