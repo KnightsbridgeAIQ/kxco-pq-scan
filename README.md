@@ -8,6 +8,7 @@
 [![Socket](https://socket.dev/api/badge/npm/package/kxco-pq-scan)](https://socket.dev/npm/package/kxco-pq-scan)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
 [![node](https://img.shields.io/node/v/kxco-pq-scan.svg)](https://nodejs.org)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18607/badge)](https://www.bestpractices.dev/projects/18607)
 
 Find the cryptography in your dependency tree that a quantum computer breaks. It
 reads the JavaScript dependency tree from `package-lock.json`, the record of
