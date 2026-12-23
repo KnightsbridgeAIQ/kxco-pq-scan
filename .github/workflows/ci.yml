@@ -24,6 +24,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci
+      - run: npm run lint
       - run: npm test
 
       # The scanner must be right about this repository too. It has no runtime
